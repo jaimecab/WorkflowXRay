@@ -11,6 +11,26 @@ export interface Finding {
   fixHint: string;
 }
 
+export interface ExpandedMatrixJob {
+  combo: Record<string, unknown>;
+  provenance: 'base' | 'base+include' | 'include-only' | 'dynamic' | 'default';
+  runnerLabel: string;
+  ratePerMin: number;
+  estMin: number;
+  costPerRunUsd: number;
+  monthlyCostUsd: number;
+}
+
+export interface MatrixExpansion {
+  combos: Record<string, unknown>[];
+  provenance: string[];
+  dynamic: boolean;
+  count: number;
+  truncated: boolean;
+  exceedsGitHubLimit: boolean;
+  totalBeforeCap: number;
+}
+
 export interface JobNode {
   id: string;
   name: string;
@@ -18,6 +38,10 @@ export interface JobNode {
   runners: string[];
   matrixCount: number;
   matrixDynamic: boolean;
+  matrixTruncated: boolean;
+  exceedsGitHubLimit: boolean;
+  totalMatrixBeforeCap: number;
+  expandedJobs: ExpandedMatrixJob[];
   isReusableCall: boolean;
   uses: string | null;
   estMinPerCombo: number;

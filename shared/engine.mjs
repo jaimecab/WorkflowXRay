@@ -132,7 +132,21 @@ const UNTRUSTED_EXPR_RE =
 const UNTRUSTED_EXPR_GLOBAL_RE = new RegExp(UNTRUSTED_EXPR_RE.source, 'gi');
 const SECRET_IN_RUN_RE = /\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}/g;
 const REF_HEAD_CHECKOUT_RE = /github\.event\.pull_request\.head\.(sha|ref)|refs\/pull\//i;
-const UNPINNED_IMAGE_RE = /^[^:@\s]+(?::latest)?$/i;
+const MAX_YAML_BYTES = 512 * 1024;
+
+function isUnpinnedContainerImage(imageRaw) {
+  const img = String(imageRaw || '').trim();
+  if (!img) return false;
+  if (img.includes('@sha256:')) return false;
+  // Separate host:port prefix if present before checking tag
+  const lastSlash = img.lastIndexOf('/');
+  const lastColon = img.lastIndexOf(':');
+  if (lastColon <= lastSlash) return true; // no tag at all
+  const tag = img.slice(lastColon + 1).toLowerCase();
+  if (tag === 'latest' || tag === 'edge' || tag === 'nightly' || tag === 'canary') return true;
+  if (/^\d+$/.test(tag)) return true; // single floating major tag like node:20 or postgres:16
+  return false;
+}
 const HIGH_RISK_SCOPES = new Set(['contents', 'packages', 'id-token', 'security-events', 'actions', 'deployments']);
 
 export function classifyRunner(runsOnRaw) {
@@ -163,59 +177,189 @@ export function normalizeTriggers(onField) {
   return [];
 }
 
+function deepEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    return a.every((item, idx) => deepEqual(item, b[idx]));
+  }
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
+}
+
 export function expandMatrix(strategy) {
-  if (!strategy || !strategy.matrix) return { combos: [{}], dynamic: false, count: 1 };
+  if (!strategy || !strategy.matrix) {
+    return {
+      combos: [{}],
+      provenance: ['default'],
+      dynamic: false,
+      count: 1,
+      truncated: false,
+      exceedsGitHubLimit: false,
+      totalBeforeCap: 1,
+    };
+  }
   const mat = strategy.matrix;
   if (typeof mat === 'string' && mat.toLowerCase().includes('fromjson')) {
-    return { combos: [{}], dynamic: true, count: 1 };
+    return {
+      combos: [{}],
+      provenance: ['dynamic'],
+      dynamic: true,
+      count: 1,
+      truncated: false,
+      exceedsGitHubLimit: false,
+      totalBeforeCap: 1,
+    };
   }
-  const includes = Array.isArray(mat.include) ? mat.include : [];
-  const excludes = Array.isArray(mat.exclude) ? mat.exclude : [];
-  const keys = Object.keys(mat).filter((k) => k !== 'include' && k !== 'exclude');
+  if (typeof mat !== 'object' || Array.isArray(mat)) {
+    return {
+      combos: [{}],
+      provenance: ['default'],
+      dynamic: false,
+      count: 1,
+      truncated: false,
+      exceedsGitHubLimit: false,
+      totalBeforeCap: 1,
+    };
+  }
+
+  const includes = Array.isArray(mat.include) ? mat.include.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+  const excludes = Array.isArray(mat.exclude) ? mat.exclude.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+  const baseKeys = Object.keys(mat).filter((k) => k !== 'include' && k !== 'exclude');
+  const baseKeySet = new Set(baseKeys);
+  const GITHUB_MAX_MATRIX_JOBS = 256;
+
   let dynamic = false;
-  let combos = [{}];
-  for (const k of keys) {
+  const staticBaseKeys = [];
+  for (const k of baseKeys) {
     const vals = mat[k];
     if (typeof vals === 'string' && vals.toLowerCase().includes('fromjson')) {
       dynamic = true;
       continue;
     }
-    if (!Array.isArray(vals) || vals.length === 0) continue;
-    const next = [];
-    for (const c of combos) {
-      for (const v of vals) {
-        next.push({ ...c, [k]: v });
-      }
-      if (next.length > 256) break;
+    if (Array.isArray(vals) && vals.length > 0) {
+      staticBaseKeys.push(k);
     }
-    combos = next;
   }
-  if (excludes.length > 0) {
-    combos = combos.filter(
-      (c) => !excludes.some((ex) => ex && typeof ex === 'object' && Object.keys(ex).every((ek) => String(c[ek]) === String(ex[ek])))
+
+  if (staticBaseKeys.length === 0 && includes.length === 0) {
+    return {
+      combos: [{}],
+      provenance: [dynamic ? 'dynamic' : 'default'],
+      dynamic,
+      count: 1,
+      truncated: false,
+      exceedsGitHubLimit: false,
+      totalBeforeCap: 1,
+    };
+  }
+
+  // Step 1: Build Cartesian product ONLY when static base dimensions exist.
+  // For include-only matrices, baseCombos MUST be empty (no phantom `{}` job!).
+  let baseCombos = [];
+  let totalBeforeCap = 0;
+  let truncated = false;
+
+  if (staticBaseKeys.length > 0) {
+    totalBeforeCap = staticBaseKeys.reduce((acc, k) => acc * mat[k].length, 1);
+    baseCombos = [{}];
+    for (const k of staticBaseKeys) {
+      const vals = mat[k];
+      const next = [];
+      for (const c of baseCombos) {
+        for (const v of vals) {
+          next.push({ ...c, [k]: v });
+          if (next.length > GITHUB_MAX_MATRIX_JOBS * 4) {
+            truncated = true;
+            break;
+          }
+        }
+        if (truncated) break;
+      }
+      baseCombos = next;
+      if (truncated) break;
+    }
+  }
+
+  // Step 2: Apply `exclude` FIRST against baseCombos using deep equality.
+  if (excludes.length > 0 && baseCombos.length > 0) {
+    baseCombos = baseCombos.filter(
+      (c) => !excludes.some((ex) => {
+        const exKeys = Object.keys(ex);
+        if (exKeys.length === 0) return false;
+        return exKeys.every((ek) => Object.prototype.hasOwnProperty.call(c, ek) && deepEqual(c[ek], ex[ek]));
+      })
     );
   }
+
+  const baseProvenance = baseCombos.map(() => 'base');
+  const extraCombos = [];
+  const extraProvenance = [];
+
+  // Step 3: Official GitHub Actions `include` semantics:
+  // - Match ONLY against `baseCombos` (never against previously appended `extraCombos`).
+  // - An `include` matches a base combo if every key present in `include` that belongs to `baseKeySet`
+  //   deep-equals that base combo's value. (If `include` has zero base keys, it matches ALL base combos.)
+  // - If >=1 base combo matches: merge added keys onto each match without overwriting original base keys.
+  // - If 0 base combos match (or baseCombos is empty): append as a brand-new standalone combo.
   for (const inc of includes) {
-    if (!inc || typeof inc !== 'object') continue;
-    const incHasBaseKey = keys.some((k) => inc[k] !== undefined);
-    const hasMatch =
-      incHasBaseKey &&
-      combos.some((c) => keys.every((k) => inc[k] === undefined || String(c[k]) === String(inc[k])));
-    if (hasMatch) {
-      combos = combos.map((c) => {
-        const matchAllExisting = keys.every((k) => inc[k] === undefined || String(c[k]) === String(inc[k]));
-        return matchAllExisting ? { ...c, ...inc } : c;
-      });
-    } else {
-      combos.push({ ...inc });
+    const incKeys = Object.keys(inc);
+    let matchedCount = 0;
+    if (baseCombos.length > 0) {
+      for (let i = 0; i < baseCombos.length; i++) {
+        const c = baseCombos[i];
+        const matches = incKeys.every((k) => !baseKeySet.has(k) || deepEqual(c[k], inc[k]));
+        if (matches) {
+          const merged = { ...c };
+          for (const k of incKeys) {
+            if (!baseKeySet.has(k)) {
+              merged[k] = inc[k];
+            }
+          }
+          baseCombos[i] = merged;
+          baseProvenance[i] = 'base+include';
+          matchedCount++;
+        }
+      }
+    }
+    if (matchedCount === 0) {
+      extraCombos.push({ ...inc });
+      extraProvenance.push('include-only');
     }
   }
-  return { combos: combos.length > 0 ? combos : [{}], dynamic, count: Math.max(1, combos.length) };
+
+  const allCombos = [...baseCombos, ...extraCombos];
+  const allProvenance = [...baseProvenance, ...extraProvenance];
+  const finalTotal = Math.max(allCombos.length, truncated ? totalBeforeCap + extraCombos.length : allCombos.length);
+  const exceedsGitHubLimit = finalTotal > GITHUB_MAX_MATRIX_JOBS;
+  const cappedCombos = allCombos.slice(0, GITHUB_MAX_MATRIX_JOBS);
+  const cappedProvenance = allProvenance.slice(0, GITHUB_MAX_MATRIX_JOBS);
+
+  return {
+    combos: cappedCombos,
+    provenance: cappedProvenance,
+    dynamic,
+    count: cappedCombos.length,
+    truncated: truncated || allCombos.length > GITHUB_MAX_MATRIX_JOBS,
+    exceedsGitHubLimit,
+    totalBeforeCap: finalTotal,
+  };
 }
 
 function resolveMatrixRunsOn(runsOnRaw, combo) {
-  if (typeof runsOnRaw !== 'string') return runsOnRaw;
-  return runsOnRaw.replace(/\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}/g, (_, k) => String(combo[k] ?? 'ubuntu-latest'));
+  const replaceExpr = (val) =>
+    String(val).replace(/\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}/g, (_, k) => String(combo[k] ?? 'ubuntu-latest'));
+  if (Array.isArray(runsOnRaw)) {
+    return runsOnRaw.map(replaceExpr);
+  }
+  if (typeof runsOnRaw === 'string') {
+    return replaceExpr(runsOnRaw);
+  }
+  return runsOnRaw;
 }
 
 function findLine(yamlText, needle, fromLine = 1) {
@@ -260,6 +404,9 @@ export function analyzeWorkflow(yamlText, options = {}) {
   const avgMinPerJob = Math.max(1, Number(options.avgMinPerJob ?? 4));
   const filePath = options.filePath || '.github/workflows/workflow.yml';
 
+  if (typeof yamlText !== 'string' || yamlText.length > MAX_YAML_BYTES) {
+    throw new Error('Workflow YAML exceeds 512 KB safety limit.');
+  }
   const doc = yaml.load(yamlText);
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
     throw new Error('Invalid GitHub Actions YAML document.');
@@ -361,14 +508,17 @@ export function analyzeWorkflow(yamlText, options = {}) {
     // Exact 2026 USD cost per matrix combo (rounded UP per minute per job)
     let jobCostPerRun = 0;
     const runnerLabels = new Set();
+    const expandedJobs = [];
     const estMin = Math.ceil(
       Math.max(1, Number(job['timeout-minutes'] ? Math.min(avgMinPerJob, job['timeout-minutes']) : avgMinPerJob))
     );
-    for (const combo of matrix.combos) {
+    for (let ci = 0; ci < matrix.combos.length; ci++) {
+      const combo = matrix.combos[ci];
+      const prov = matrix.provenance[ci] || 'base';
       const rInfo = classifyRunner(resolveMatrixRunsOn(job['runs-on'], combo));
       runnerLabels.add(rInfo.label);
+      const comboCost = isReusableCall || isPublic ? 0 : estMin * rInfo.rate;
       if (!isReusableCall) {
-        const comboCost = isPublic ? 0 : estMin * rInfo.rate;
         jobCostPerRun += comboCost;
         if (!runnerTotals[rInfo.label]) {
           runnerTotals[rInfo.label] = { label: rInfo.label, rate: rInfo.rate, jobs: 0, minutesPerRun: 0, costPerRunUsd: 0 };
@@ -377,6 +527,15 @@ export function analyzeWorkflow(yamlText, options = {}) {
         runnerTotals[rInfo.label].minutesPerRun += estMin;
         runnerTotals[rInfo.label].costPerRunUsd += comboCost;
       }
+      expandedJobs.push({
+        combo,
+        provenance: prov,
+        runnerLabel: rInfo.label,
+        ratePerMin: rInfo.rate,
+        estMin,
+        costPerRunUsd: Number(comboCost.toFixed(4)),
+        monthlyCostUsd: Number((comboCost * runsPerMonth).toFixed(2)),
+      });
     }
     costPerRunUsd += jobCostPerRun;
 
@@ -436,7 +595,7 @@ export function analyzeWorkflow(yamlText, options = {}) {
       }
     }
     for (const img of imgs.filter(Boolean)) {
-      if (UNPINNED_IMAGE_RE.test(String(img))) {
+      if (isUnpinnedContainerImage(img)) {
         pushFinding({
           id: 'GHA-009',
           severity: 'HIGH',
@@ -448,8 +607,17 @@ export function analyzeWorkflow(yamlText, options = {}) {
       }
     }
 
-    // GHA-012: heavy or dynamic matrix
-    if (matrix.dynamic || matrix.count >= 12 || (matrix.count >= 4 && [...runnerLabels].includes('macOS'))) {
+    // GHA-012: heavy, oversized (>256), or dynamic matrix
+    if (matrix.exceedsGitHubLimit) {
+      pushFinding({
+        id: 'GHA-012',
+        severity: 'HIGH',
+        line: findLine(yamlText, 'matrix:', jobStartLine),
+        title: `Matrix exceeds GitHub's 256-job limit (${matrix.totalBeforeCap} combinations)`,
+        detail: `GitHub Actions enforces a maximum of 256 jobs per matrix workflow run. This definition expands to ${matrix.totalBeforeCap} jobs and will fail or truncate.`,
+        fixHint: 'Split matrix dimensions or exclude non-essential combinations so total jobs stay <= 256.',
+      });
+    } else if (matrix.dynamic || matrix.count >= 12 || (matrix.count >= 4 && [...runnerLabels].includes('macOS'))) {
       pushFinding({
         id: 'GHA-012',
         severity: 'MEDIUM',
@@ -587,6 +755,10 @@ export function analyzeWorkflow(yamlText, options = {}) {
       runners: [...runnerLabels],
       matrixCount: matrix.count,
       matrixDynamic: matrix.dynamic,
+      matrixTruncated: matrix.truncated,
+      exceedsGitHubLimit: matrix.exceedsGitHubLimit,
+      totalMatrixBeforeCap: matrix.totalBeforeCap,
+      expandedJobs,
       isReusableCall,
       uses: job.uses || null,
       estMinPerCombo: estMin,

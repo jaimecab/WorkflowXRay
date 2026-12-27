@@ -77,6 +77,15 @@ Included monthly USD pools modeled: **Free `$12`**, **Team `$18`**, **Enterprise
 
 ---
 
+## What's New in `v0.2.0`
+
+- **Spec-exact GitHub Actions `strategy.matrix` engine** (`tests/matrix_spec.mjs`, **9/9 PASS**): fixes `include`-only phantom jobs (2 jobs = `$16.00/mo`, not 3 / `$22.00/mo`), matches official GitHub Docs `fruit/animal/color/shape/banana` (exact **6** jobs), handles `exclude` + re-add, array `runs-on`, typed `deepEqual`, and GitHub's 256-job cap.
+- **Interactive Matrix Expansion Inspector** showing every resolved job (`base`, `base+include`, `include-only`), runner class, and exact 2026 USD cost.
+- **Multi-Workflow Repo Rollup Strip** with aggregate monthly USD, total Critical/High count, and single **Export All SARIF 2.1.0**.
+- **What-If Cost Optimizer** (live toggles for `ubuntu-slim`, gating `macos-latest` to `main`, and `concurrency.cancel-in-progress`).
+- **Hardened image pinning & YAML guard** (512 KB size limit + detects floating tags like `node:20`, `postgres:16`, and `localhost:5000/app:latest`).
+- **Engineering-blueprint redesign** with keyboard `Escape` filter clearing, ARIA roles, and mobile `390×844` responsiveness.
+
 ## Independent 20-Workflow Benchmark
 
 Run locally anytime with `node tests/benchmark_20.mjs` (Node.js ≥ 18, single runtime dependency `js-yaml`):
