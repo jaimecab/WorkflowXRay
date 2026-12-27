@@ -350,9 +350,32 @@ export function expandMatrix(strategy) {
   };
 }
 
+const MATRIX_EXPR_RE = /\$\{\{\s*matrix((?:\.[A-Za-z0-9_-]+|\['[^']+'\]|\["[^"]+"\]|\[\d+\])+)\s*\}\}/g;
+
+function resolveMatrixPath(combo, rawPath) {
+  const segs = [];
+  const segRe = /\.([A-Za-z0-9_-]+)|\['([^']+)'\]|\["([^"]+)"\]|\[(\d+)\]/g;
+  let m;
+  while ((m = segRe.exec(rawPath)) !== null) {
+    if (m[1] !== undefined) segs.push(m[1]);
+    else if (m[2] !== undefined) segs.push(m[2]);
+    else if (m[3] !== undefined) segs.push(m[3]);
+    else if (m[4] !== undefined) segs.push(Number(m[4]));
+  }
+  let cur = combo;
+  for (const s of segs) {
+    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+    cur = cur[s];
+  }
+  return cur;
+}
+
 function resolveMatrixRunsOn(runsOnRaw, combo) {
   const replaceExpr = (val) =>
-    String(val).replace(/\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}/g, (_, k) => String(combo[k] ?? 'ubuntu-latest'));
+    String(val).replace(MATRIX_EXPR_RE, (_, pathExpr) => {
+      const resolved = resolveMatrixPath(combo, pathExpr);
+      return resolved !== undefined && resolved !== null ? String(resolved) : 'ubuntu-latest';
+    });
   if (Array.isArray(runsOnRaw)) {
     return runsOnRaw.map(replaceExpr);
   }

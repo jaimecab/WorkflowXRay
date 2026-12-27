@@ -73,10 +73,13 @@ export default function App() {
   });
   const [copiedMd, setCopiedMd] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  // What-If cost optimization toggles
+  // Configurable, transparent What-If cost estimator toggles & assumptions
   const [optSlimLinux, setOptSlimLinux] = useState(false);
+  const [linuxTarget, setLinuxTarget] = useState<'ubuntu-slim' | 'ubuntu-arm'>('ubuntu-slim');
   const [optGateMacos, setOptGateMacos] = useState(false);
+  const [mainBranchSharePct, setMainBranchSharePct] = useState(20);
   const [optConcurrency, setOptConcurrency] = useState(false);
+  const [cancelReductionPct, setCancelReductionPct] = useState(25);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -165,7 +168,7 @@ export default function App() {
     );
   }, [analysis, selectedJob]);
 
-  // What-If cost optimization estimate
+  // Configurable illustrative What-If estimate (explicitly user-tuned, never guaranteed savings)
   const whatIf = useMemo(() => {
     if (!analysis) return { optimizedMonthly: 0, savedUsd: 0, savedPct: 0 };
     const baseline = analysis.monthlyCostUsd;
@@ -174,21 +177,21 @@ export default function App() {
     for (const r of analysis.costByRunner) {
       let rowMonthly = r.monthlyCostUsd;
       if (optSlimLinux && r.label === 'Linux x64') {
-        rowMonthly = rowMonthly * (RUNNER_RATES_2026_USD['ubuntu-slim'] / RUNNER_RATES_2026_USD['ubuntu-latest']);
+        rowMonthly = rowMonthly * (RUNNER_RATES_2026_USD[linuxTarget] / RUNNER_RATES_2026_USD['ubuntu-latest']);
       }
       if (optGateMacos && r.label === 'macOS') {
-        rowMonthly = rowMonthly * 0.2; // main branch pushes only (~20% of runs)
+        rowMonthly = rowMonthly * (mainBranchSharePct / 100);
       }
       next += rowMonthly;
     }
     if (optConcurrency) {
-      next = next * 0.75; // ~25% fewer superseded PR runs
+      next = next * (1 - cancelReductionPct / 100);
     }
     const optimizedMonthly = Number(next.toFixed(2));
     const savedUsd = Number(Math.max(0, baseline - optimizedMonthly).toFixed(2));
     const savedPct = baseline > 0 ? Math.round((savedUsd / baseline) * 100) : 0;
     return { optimizedMonthly, savedUsd, savedPct };
-  }, [analysis, isPublic, optSlimLinux, optGateMacos, optConcurrency]);
+  }, [analysis, isPublic, optSlimLinux, linuxTarget, optGateMacos, mainBranchSharePct, optConcurrency, cancelReductionPct]);
 
   const loadPreset = (presetId: string) => {
     const p = PRESETS.find((x) => x.id === presetId);
@@ -923,15 +926,15 @@ export default function App() {
                 {/* Tab 4: Cost & What-If Optimization Simulator */}
                 {activeTab === 'cost' && (
                   <div className="space-y-4">
-                    {/* What-If Simulator */}
+                    {/* Configurable Transparent What-If Simulator */}
                     <div className="rounded border border-amber-500/30 bg-amber-500/5 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <div className="font-mono text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                            What-If Cost Optimizer
+                            Illustrative What-If Cost Estimator
                           </div>
                           <div className="text-[11px] text-slate-400">
-                            Toggle common CI optimizations to estimate monthly savings in private repos.
+                            User-configurable assumptions only — not guaranteed savings. Actual bills depend on branch/PR ratios.
                           </div>
                         </div>
                         <div className="text-right font-mono">
@@ -939,25 +942,87 @@ export default function App() {
                             ${analysis.monthlyCostUsd.toFixed(2)} →{' '}
                             <strong className="text-base text-emerald-300">${whatIf.optimizedMonthly.toFixed(2)}/mo</strong>
                           </div>
-                          <div className="text-[10.5px] font-bold text-emerald-400">
-                            {anyWhatIfActive ? `Save $${whatIf.savedUsd.toFixed(2)}/mo (${whatIf.savedPct}%)` : 'Select toggles below'}
+                          <div className="text-[10.5px] font-bold text-amber-300">
+                            {anyWhatIfActive
+                              ? `Est. diff: -$${whatIf.savedUsd.toFixed(2)}/mo (${whatIf.savedPct}%)`
+                              : 'Enable scenarios below'}
                           </div>
                         </div>
                       </div>
                       <div className="mt-2.5 grid grid-cols-1 gap-2 md:grid-cols-3">
-                        <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-800 bg-slate-950 p-2 text-[11px] text-slate-200 hover:border-amber-400/50">
-                          <input type="checkbox" checked={optSlimLinux} onChange={(e) => setOptSlimLinux(e.target.checked)} className="accent-amber-400" />
-                          <span>Linux x64 → <code>ubuntu-slim</code> ($0.002/m)</span>
-                        </label>
-                        <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-800 bg-slate-950 p-2 text-[11px] text-slate-200 hover:border-amber-400/50">
-                          <input type="checkbox" checked={optGateMacos} onChange={(e) => setOptGateMacos(e.target.checked)} className="accent-amber-400" />
-                          <span>Gate macOS to <code>main</code> (~20% runs)</span>
-                        </label>
-                        <label className="flex cursor-pointer items-center gap-2 rounded border border-slate-800 bg-slate-950 p-2 text-[11px] text-slate-200 hover:border-amber-400/50">
-                          <input type="checkbox" checked={optConcurrency} onChange={(e) => setOptConcurrency(e.target.checked)} className="accent-amber-400" />
-                          <span><code>cancel-in-progress</code> (~25% fewer runs)</span>
-                        </label>
+                        <div className="rounded border border-slate-800 bg-slate-950 p-2.5 text-[11px] text-slate-200 space-y-2">
+                          <label className="flex cursor-pointer items-center gap-2">
+                            <input type="checkbox" checked={optSlimLinux} onChange={(e) => setOptSlimLinux(e.target.checked)} className="accent-amber-400" />
+                            <span>Migrate Linux x64 target</span>
+                          </label>
+                          <select
+                            aria-label="Target Linux runner class"
+                            value={linuxTarget}
+                            onChange={(e) => setLinuxTarget(e.target.value as 'ubuntu-slim' | 'ubuntu-arm')}
+                            className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[10px] text-slate-200"
+                          >
+                            <option value="ubuntu-slim">ubuntu-slim ($0.002/m)</option>
+                            <option value="ubuntu-arm">ubuntu-arm ($0.005/m)</option>
+                          </select>
+                          <div className="text-[9.5px] text-slate-500">Verify tool/Docker compatibility (e.g. gh-slimify) first.</div>
+                        </div>
+                        <div className="rounded border border-slate-800 bg-slate-950 p-2.5 text-[11px] text-slate-200 space-y-2">
+                          <label className="flex cursor-pointer items-center gap-2">
+                            <input type="checkbox" checked={optGateMacos} onChange={(e) => setOptGateMacos(e.target.checked)} className="accent-amber-400" />
+                            <span>Gate macOS to <code>main</code></span>
+                          </label>
+                          <div>
+                            <div className="flex justify-between font-mono text-[10px] text-slate-400">
+                              <span>Assumed main share</span>
+                              <span className="text-amber-300">{mainBranchSharePct}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              aria-label="Assumed percentage of runs on main branch"
+                              min={5}
+                              max={80}
+                              step={5}
+                              value={mainBranchSharePct}
+                              onChange={(e) => setMainBranchSharePct(Number(e.target.value))}
+                              className="w-full accent-amber-400"
+                            />
+                          </div>
+                        </div>
+                        <div className="rounded border border-slate-800 bg-slate-950 p-2.5 text-[11px] text-slate-200 space-y-2">
+                          <label className="flex cursor-pointer items-center gap-2">
+                            <input type="checkbox" checked={optConcurrency} onChange={(e) => setOptConcurrency(e.target.checked)} className="accent-amber-400" />
+                            <span><code>cancel-in-progress</code></span>
+                          </label>
+                          <div>
+                            <div className="flex justify-between font-mono text-[10px] text-slate-400">
+                              <span>Assumed cancelled runs</span>
+                              <span className="text-amber-300">{cancelReductionPct}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              aria-label="Assumed percentage of superseded PR runs cancelled"
+                              min={5}
+                              max={60}
+                              step={5}
+                              value={cancelReductionPct}
+                              onChange={(e) => setCancelReductionPct(Number(e.target.value))}
+                              className="w-full accent-amber-400"
+                            />
+                          </div>
+                        </div>
                       </div>
+                      {anyWhatIfActive && (
+                        <div className="mt-2 font-mono text-[10px] text-slate-400">
+                          Active assumptions:{' '}
+                          {[
+                            optSlimLinux ? `Linux x64 → ${linuxTarget} ($${RUNNER_RATES_2026_USD[linuxTarget].toFixed(3)}/m)` : null,
+                            optGateMacos ? `macOS on ${mainBranchSharePct}% of runs` : null,
+                            optConcurrency ? `${cancelReductionPct}% cancelled superseded runs` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">

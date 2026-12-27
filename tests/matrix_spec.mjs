@@ -169,4 +169,67 @@ const typedMat = expandMatrix({
 assert.equal(typedMat.count, 2, 'Boolean true must NOT equal string "true"');
 assert.deepEqual(typedMat.combos[0], { flag: true, extra: 'yes' });
 
-console.log('MATRIX_SPEC_ALL_PASSED (9/9 official GitHub Actions matrix tests)');
+// 10) Codex bug: Nested object matrix with runs-on: ${{ matrix.target.os }}
+// Equivalent Ubuntu + Windows at 200 runs/mo * 5 min MUST produce $16.00 (NOT $12.00!)
+const wfNested = `name: Nested Target Matrix
+on: push
+permissions:
+  contents: read
+concurrency:
+  group: nested-\${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: \${{ matrix.target.os }}
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        target:
+          - os: ubuntu-latest
+            arch: x64
+          - os: windows-latest
+            arch: x64
+    steps:
+      - run: echo ok
+`;
+const rNested = analyzeWorkflow(wfNested, { isPublic: false, runsPerMonth: 200, avgMinPerJob: 5 });
+assert.equal(rNested.totalJobsPerRun, 2);
+assert.equal(rNested.monthlyCostUsd, 16.0, `Expected $16.00 for nested target.os, got $${rNested.monthlyCostUsd}`);
+assert.equal(rNested.jobs[0].expandedJobs[0].runnerLabel, 'Linux x64');
+assert.equal(rNested.jobs[0].expandedJobs[1].runnerLabel, 'Windows');
+
+// 11) Bracket access & deeply nested matrix path (matrix['target']['os'] & matrix.env.runner.os)
+const wfBracket = `name: Bracket Access Matrix
+on: push
+permissions:
+  contents: read
+concurrency:
+  group: bracket-\${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  bracket:
+    runs-on: \${{ matrix['target']['os'] }}
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        target:
+          - os: ubuntu-latest
+          - os: windows-latest
+    steps:
+      - run: echo ok
+  deep:
+    runs-on: \${{ matrix.env.runner.os }}
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        env:
+          - runner:
+              os: macos-latest
+    steps:
+      - run: echo ok
+`;
+const rBracket = analyzeWorkflow(wfBracket, { isPublic: false, runsPerMonth: 200, avgMinPerJob: 5 });
+// $16 (ubuntu + windows) + $62 (macos: 200 * 5 * 0.062) = $78.00
+assert.equal(rBracket.monthlyCostUsd, 78.0, `Expected $78.00 for bracket + deep nested paths, got $${rBracket.monthlyCostUsd}`);
+
+console.log('MATRIX_SPEC_ALL_PASSED (11/11 official GitHub Actions matrix tests incl. nested paths)');

@@ -1,6 +1,6 @@
 {
   "name": "workflowxray",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local-first GitHub Actions DAG visualizer, 14-rule security & reliability auditor, 2026 USD cost simulator, safe autofix diff, and SARIF 2.1.0 CLI.",
   "type": "module",
   "license": "Apache-2.0",
