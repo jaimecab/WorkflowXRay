@@ -1,0 +1,32 @@
+# Rename to .github/workflows/ci.yml after granting `workflow` token scope
+# (e.g., `gh auth refresh -s workflow`)
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Benchmark & Web Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: node tests/benchmark_20.mjs
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build

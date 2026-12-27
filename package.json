@@ -1,0 +1,41 @@
+{
+  "name": "workflowxray",
+  "version": "0.1.0",
+  "description": "Local-first GitHub Actions DAG visualizer, 14-rule security & reliability auditor, 2026 USD cost simulator, safe autofix diff, and SARIF 2.1.0 CLI.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "bin": {
+    "workflowxray": "./cli/workflowxray.mjs"
+  },
+  "exports": {
+    ".": "./shared/engine.mjs",
+    "./presets": "./shared/presets.mjs"
+  },
+  "files": [
+    "cli/",
+    "shared/",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node tests/benchmark_20.mjs",
+    "build:web": "npm --prefix web run build"
+  },
+  "keywords": [
+    "github-actions",
+    "ci-cd",
+    "security",
+    "devsecops",
+    "sarif",
+    "dag",
+    "static-analysis",
+    "cost-estimation",
+    "local-first"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "js-yaml": "^4.1.0"
+  }
+}
