@@ -16,12 +16,12 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { analyzeWorkflow, toMarkdownReport, toSarif } from '../shared/engine.mjs';
+import { analyzeWorkflow, toMarkdownReport, toSarif, WORKFLOWXRAY_VERSION } from '../shared/engine.mjs';
 
 const SEV_RANK = { NONE: 99, LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
 
 function printHelp() {
-  console.log(`WorkflowXRay v0.1.0 — GitHub Actions DAG, Security, Cost & SARIF Auditor
+  console.log(`WorkflowXRay v${WORKFLOWXRAY_VERSION} — GitHub Actions DAG, Security, Cost & SARIF Auditor
 
 Usage:
   workflowxray check <file_or_dir> [options]

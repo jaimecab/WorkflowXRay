@@ -1,5 +1,5 @@
 /**
- * WorkflowXRay Core Engine v0.1.0
+ * WorkflowXRay Core Engine
  * Deterministic GitHub Actions parser, matrix expander, 14-rule security & reliability
  * auditor (GHA-001..GHA-014), 2026 USD cost estimator, safe autofix diff generator,
  * SARIF 2.1.0 exporter, and Markdown PR summary exporter.
@@ -7,6 +7,9 @@
  * License: Apache-2.0
  */
 import yaml from 'js-yaml';
+import pkg from '../package.json' with { type: 'json' };
+
+export const WORKFLOWXRAY_VERSION = pkg.version;
 
 // Official 2026 GitHub Actions per-minute USD rates (public repositories = $0.00/min).
 // Source: GitHub Docs — About billing for GitHub Actions (2026 USD per-minute pricing).
@@ -1020,7 +1023,7 @@ function severityToSarifLevel(sev) {
   return 'note';
 }
 
-export function toSarif(analyses, version = '0.1.0') {
+export function toSarif(analyses, version = WORKFLOWXRAY_VERSION) {
   const list = Array.isArray(analyses) ? analyses : [analyses];
   const rulesMap = new Map();
   const results = [];

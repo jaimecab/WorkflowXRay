@@ -28,6 +28,7 @@ import {
   RUNNER_RATES_2026_USD,
   toMarkdownReport,
   toSarif,
+  WORKFLOWXRAY_VERSION,
   type Finding,
   type Severity,
 } from '../../shared/engine.mjs';
@@ -298,7 +299,7 @@ export default function App() {
   const downloadSarifBundle = (allFiles: boolean) => {
     const payload = allFiles ? repoRollup.analyses : analysis ? [analysis] : [];
     if (payload.length === 0) return;
-    const sarif = toSarif(payload, '0.2.0');
+    const sarif = toSarif(payload, WORKFLOWXRAY_VERSION);
     const blob = new Blob([JSON.stringify(sarif, null, 2)], { type: 'application/sarif+json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -360,7 +361,7 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="font-mono text-base font-bold tracking-tight text-white">WORKFLOW<span className="text-amber-400">XRAY</span></h1>
                 <span className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-300">
-                  v0.2.0 · Apache-2.0
+                  v{WORKFLOWXRAY_VERSION} · Apache-2.0
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
@@ -1090,7 +1091,7 @@ export default function App() {
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-[#0b111d] px-5 py-2 font-mono text-[10px] text-slate-500">
         <span>
-          WorkflowXRay v0.2.0 · Apache-2.0 · Official 2026 GitHub Actions matrix &amp; billing semantics · Zero uploads
+          WorkflowXRay v{WORKFLOWXRAY_VERSION} · Apache-2.0 · Official 2026 GitHub Actions matrix &amp; billing semantics · Zero uploads
         </span>
         <span>
           Complements <a className="text-slate-400 underline hover:text-amber-300" href="https://github.com/zizmorcore/zizmor" target="_blank" rel="noreferrer">zizmor</a> &amp;{' '}

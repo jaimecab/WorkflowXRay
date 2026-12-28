@@ -96,6 +96,7 @@ export interface AutofixResult {
   changedLineCount: number;
 }
 
+export const WORKFLOWXRAY_VERSION: string;
 export const RUNNER_RATES_2026_USD: Record<string, number>;
 export const MONTHLY_POOLS_USD: { free: number; team: number; enterprise: number };
 export const RULE_CATALOG: Record<string, { id: string; severity: Severity; category: string; name: string; short: string }>;
