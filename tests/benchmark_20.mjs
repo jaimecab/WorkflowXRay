@@ -523,3 +523,13 @@ fs.rmSync(tmpDir, { recursive: true, force: true });
 
 const avgMs = (latencies.reduce((a, b) => a + b, 0) / latencies.length).toFixed(2);
 console.log(`\nSUMMARY: 20/20 parsed | vuln_TP=${vulnHits}/${vulnExpected} (100.0%) | clean_HighCrit_FP=${cleanHighCritFp} | avg_parse=${avgMs}ms | cost_math=PASS | autofix=PASS | SARIF=2.1.0 | CLI_exit=(0,2)`);
+
+import { PRESETS } from '../shared/presets.mjs';
+const demo = PRESETS.find(p => p.id === 'macos-cost-bomb');
+const missingCache = yamlText => analyzeWorkflow(yamlText, demo).findings
+  .filter(f => f.id === 'GHA-011').map(f => f.job);
+assert.deepEqual(missingCache(demo.yaml), []);
+const uncached = demo.yaml.replace(/ +cache: npm\s+(- run: npm run build)/, '      $1');
+assert.deepEqual(missingCache(uncached), ['desktop_matrix']);
+assert.deepEqual(missingCache(uncached.replace('- run: npm run build',
+  '- uses: actions/cache/restore@v4\n        with: {path: ~/.npm, key: deps}\n      - run: npm run build')), []);

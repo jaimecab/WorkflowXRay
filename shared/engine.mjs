@@ -670,7 +670,7 @@ export function analyzeWorkflow(yamlText, options = {}) {
       const run = typeof st.run === 'string' ? st.run : '';
       const withStr = st.with ? JSON.stringify(st.with) : '';
 
-      if (uses.startsWith('actions/cache@') || withStr.includes('"cache"')) hasCache = true;
+      if (/^actions\/cache(?:\/restore)?@/i.test(uses) || withStr.includes('"cache"')) hasCache = true;
       if (/\b(pytest|npm test|npm run build|cargo build|go test|mvn test|pnpm test|yarn test)\b/i.test(run)) {
         hasBuildOrTest = true;
       }
